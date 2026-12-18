@@ -1,0 +1,18 @@
+upstream_root: ../../vendor
+output_root: ../../outputs/Dummy
+caches:
+  brennan2019: ../../cache/Brennan2019/brennan2019
+  chisco_author_imagined_text: ../../cache/Chisco/chisco_author_imagined_text
+  cofett_inner_speech_text: ../../cache/COFETT/cofett_inner_speech_text
+  ds005662_video: ../../cache/ds005662/ds005662_video
+  eeg_video_action: ../../cache/EEG-Video-Action/eeg_video_action
+  emd: ../../cache/EMD/emd
+  grootswagers2019_5hz: ../../cache/Grootswagers2019/grootswagers2019_5hz
+  grootswagers2019_20hz: ../../cache/Grootswagers2019/grootswagers2019_20hz
+  grootswagers2025: ../../cache/Grootswagers2025/grootswagers2025
+  nod_eeg: ../../cache/NOD_EEG/nod_eeg
+  seed_dv: ../../cache/SEED-DV/seed_dv
+  things_eeg: ../../cache/THINGS-EEG/things_eeg
+  tmnred_reading_text: ../../cache/TMNRED/tmnred_reading_text
+  zuco1: ../../cache/ZuCo1/zuco1
+  zuco2: ../../cache/ZuCo2/zuco2

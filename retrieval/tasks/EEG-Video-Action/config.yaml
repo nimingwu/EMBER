@@ -1,0 +1,62 @@
+schema_version: 1
+dataset_id: eeg_video_action
+dataset_root: ../../data/EEG-Video-Action
+cache_root: ../../cache/EEG-Video-Action
+output_root: ../../outputs/EEG-Video-Action
+upstream_root: ../../vendor
+models:
+- shallow_fbcsp_net
+- deep4net
+- eegnet
+- bdtcn
+- atcnet
+- eegconformer
+- simpleconv_time_agg
+- ctnet
+- labram
+- reve
+- luna
+seeds:
+- 33
+- 34
+- 35
+training:
+  epochs: 50
+  patience: 10
+  batch_size: 8
+  model_batch_sizes:
+    labram: 2
+    reve: 2
+  learning_rate: 0.0001
+  weight_decay: 0.05
+  warmup_fraction: 0.1
+  gradient_clip: 1.0
+  precision: 32-true
+  workers: 4
+  data_seed: 33
+  monitor: val/batch_top1_acc
+  foundation_input: source_then_resample
+  model_input_policy: official
+data:
+  retrieval_unit: synchronised_window
+  preprocessing_frequency: 30
+  window_seconds: 60
+  trim_seconds: 1
+  test_fraction: 0.2
+  validation_fraction: 0.1
+  split_seed: 33
+  expected_subjects: 19
+  expected_video_ids:
+  - '01'
+  - '03'
+  - '04'
+  - '05'
+  - '06'
+  - '07'
+  - 08
+  - 09
+  - '12'
+  - '13'
+  - '14'
+  - '15'
+  - '16'

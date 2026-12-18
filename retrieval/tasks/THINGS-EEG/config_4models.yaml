@@ -1,0 +1,52 @@
+schema_version: 1
+cache_root: ../../cache/THINGS-EEG
+output_root: ../../outputs/THINGS-EEG
+upstream_root: ../../vendor
+seeds:
+- 33
+- 34
+- 35
+models:
+- atm_s
+- enigma
+- glim
+- eegvid
+training:
+  epochs: 50
+  patience: 10
+  batch_size: 64
+  learning_rate: 0.0001
+  weight_decay: 0.05
+  warmup_fraction: 0.1
+  gradient_clip: 1.0
+  precision: 32-true
+  workers: 4
+  data_seed: 33
+  monitor: val/batch_top5_acc
+  foundation_input: source_then_resample
+  model_input_policy: official
+datasets:
+  things_eeg:
+    modality: image
+    source: atm_raw
+    root: ../../cache/THINGS-EEG/input
+    stimulus_csv: ../../cache/THINGS-EEG/input/stimuli.csv
+    image_root: ${EMBER_DATA_ROOT}/ThingsEEG/Image_set
+    subjects:
+    - sub-01
+    - sub-02
+    - sub-03
+    - sub-04
+    - sub-05
+    - sub-06
+    - sub-07
+    - sub-08
+    - sub-09
+    - sub-10
+    sessions: 4
+    validation_fraction: 0.2
+    split_seed: 33
+    validation_group: timeline
+    foundation_input: official_recording_atm_trials_v2
+    montage: standard_1005
+    raw_root: ${EMBER_DATA_ROOT}/ThingsEEG/Raw_EEG_data

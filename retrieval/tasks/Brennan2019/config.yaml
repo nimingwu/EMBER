@@ -1,0 +1,84 @@
+schema_version: 1
+dataset_id: brennan2019
+cache_root: ../../cache/Brennan2019
+output_root: ../../outputs/Brennan2019
+export_root: ../../cache/Brennan2019/preprocessed
+upstream_root: ../../vendor
+dataset_root: ../../data/Brennan2019
+models:
+- shallow_fbcsp_net
+- deep4net
+- eegnet
+- bdtcn
+- atcnet
+- eegconformer
+- simpleconv_time_agg
+- ctnet
+- labram
+- reve
+- luna
+seeds:
+- 33
+- 34
+- 35
+training:
+  epochs: 50
+  patience: 10
+  batch_size: 64
+  learning_rate: 0.0001
+  weight_decay: 0.05
+  warmup_fraction: 0.1
+  gradient_clip: 1.0
+  precision: 32-true
+  workers: 4
+  data_seed: 33
+  monitor: val/batch_top5_acc
+  foundation_input: source_then_resample
+  model_input_policy: official
+data:
+  bandpass:
+  - 0.1
+  - 100.0
+  epoch:
+  - -0.3
+  - 1.0
+  baseline: null
+  required_export: author_pipeline_0p1_100
+  subjects:
+  - S01
+  - S03
+  - S04
+  - S05
+  - S06
+  - S08
+  - S10
+  - S11
+  - S12
+  - S13
+  - S14
+  - S15
+  - S16
+  - S17
+  - S18
+  - S19
+  - S20
+  - S21
+  - S22
+  - S25
+  - S26
+  - S34
+  - S35
+  - S36
+  - S37
+  - S38
+  - S39
+  - S40
+  - S41
+  - S42
+  - S44
+  - S45
+  - S48
+  test_sentence_start: 68
+  validation_fraction: 0.2
+  split_seed: 33
+source_code_root: ../../src/brennan2019_retrieval/resources

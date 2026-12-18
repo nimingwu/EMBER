@@ -1,0 +1,53 @@
+schema_version: 1
+dataset_id: emd
+dataset_root: ${EMBER_DATA_ROOT}/openneurodownload/ds008257
+cache_root: ../../cache/EMD
+output_root: ../../outputs/EMD
+upstream_root: ../../vendor
+models:
+- shallow_fbcsp_net
+- deep4net
+- eegnet
+- bdtcn
+- atcnet
+- eegconformer
+- simpleconv_time_agg
+- ctnet
+- labram
+- reve
+- luna
+seeds:
+- 33
+- 34
+- 35
+training:
+  epochs: 50
+  patience: 10
+  batch_size: 8
+  learning_rate: 0.0001
+  weight_decay: 0.05
+  warmup_fraction: 0.1
+  gradient_clip: 1.0
+  precision: 32-true
+  workers: 4
+  data_seed: 33
+  monitor: val/batch_top5_acc
+  foundation_input: source_then_resample
+  model_input_policy: official
+data:
+  eeg_subdir: EMD/eeg
+  video_subdir: stimulus_set/stimulus_set/stimuli
+  subjects: 6
+  sessions: 8
+  videos: 1102
+  published_train_videos: 1000
+  validation_fraction_of_train: 0.2
+  split_seed: 33
+  eeg_window_start: 0.0
+  eeg_window_duration: 3.0
+  released_frequency: 500
+  released_channels: 127
+  video_feature_model: facebook/vjepa2-vitg-fpc64-256
+  video_feature_frequency: 4
+  video_feature_frames: 64
+  video_feature_dim: 1408

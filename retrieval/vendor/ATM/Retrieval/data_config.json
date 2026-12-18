@@ -1,0 +1,6 @@
+{
+    "data_path": "/path/to/Workspace/THINGS/Preprocessed_data_250Hz",
+    "img_directory_training": "/path/to/Workspace/THINGS/images_set/training_images",
+    "img_directory_test": "/path/to/Workspace/THINGS/images_set/test_images",
+    "features_path":"/path/to/Workspace/THINGS/CLIP"
+}

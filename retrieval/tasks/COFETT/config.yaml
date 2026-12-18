@@ -1,0 +1,47 @@
+schema_version: 1
+dataset_id: cofett_inner_speech_text
+dataset_root: ../../data/COFETT
+cache_root: ../../cache/COFETT
+output_root: ../../outputs/COFETT
+upstream_root: ../../vendor
+models:
+- shallow_fbcsp_net
+- deep4net
+- eegnet
+- bdtcn
+- atcnet
+- eegconformer
+- simpleconv_time_agg
+- ctnet
+- labram
+- reve
+- luna
+seeds:
+- 33
+- 34
+- 35
+training:
+  epochs: 50
+  patience: 10
+  batch_size: 64
+  learning_rate: 0.0001
+  weight_decay: 0.05
+  warmup_fraction: 0.1
+  gradient_clip: 1.0
+  precision: 32-true
+  workers: 4
+  data_seed: 33
+  monitor: val/batch_top5_acc
+  foundation_input: source_then_resample
+  model_input_policy: official
+data:
+  phase: inner_speech
+  preprocessed_root: ../../cache/COFETT/preprocessed
+  montage_file: ../../src/cofett_retrieval/resources/montage.csv
+  prep_ransac: true
+  max_epoch_seconds: 7.0
+  additional_bandpass: null
+  test_fraction: 0.2
+  validation_fraction: 0.1
+  split_seed: 33
+author_code_root: ../../data/COFETT/author_code

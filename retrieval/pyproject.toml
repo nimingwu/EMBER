@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eegbench-retrieval"
+version = "0.1.0"
+description = "EEG image, text, audio and video retrieval with NeuralBench"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "numpy", "scipy", "pandas", "h5py", "PyYAML", "scikit-learn", "mne>=1.10.2",
+  "torch>=2.5.1", "torchaudio>=2.5.1", "torchvision>=0.20.1", "lightning>=2.0.8",
+  "transformers==4.57.6", "huggingface_hub>=0.27", "safetensors", "tqdm",
+  "moviepy>=2.1.2,<3", "imageio-ffmpeg", "julius>=0.2.7", "numba>=0.64",
+  "openpyxl", "filelock", "matplotlib", "soundfile", "Pillow",
+]
+
+[project.optional-dependencies]
+cofett = ["pyprep", "autoreject", "mne-icalabel"]
+test = ["pytest"]
+
+[project.scripts]
+eegbench-retrieval = "eegbench.launch:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+brennan2019_retrieval = ["resources/helpers/*.sfp", "resources/preprocessing/*.csv"]
+cofett_retrieval = ["resources/*.csv"]
+emd_retrieval = ["resources/*.bvef"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

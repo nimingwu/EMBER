@@ -1,0 +1,136 @@
+# ========================================
+# IDE / editor
+# ========================================
+.history/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ========================================
+# Operating system
+# ========================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ========================================
+# Python
+# ========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+.eggs/
+*.manifest
+*.spec
+
+# Virtual environments
+env/
+venv/
+.venv/
+ENV/
+
+# ========================================
+# Jupyter Notebook
+# ========================================
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/
+
+# ========================================
+# Deep learning / model weights
+# ========================================
+*.ckpt
+*.pth
+*.pt
+*.h5
+*.pb
+*.onnx
+*.safetensors
+checkpoints/
+ckpts/
+weights/
+
+# ========================================
+# Experiment outputs / logs
+# ========================================
+outputs/
+old_outputs/
+logs/
+wandb/
+runs/
+mlruns/
+lightning_logs/
+*.log
+
+# ========================================
+# Data files (usually too large to upload)
+# ========================================
+# To upload a specific file, exclude it with !data/important.npy
+data/
+datasets/
+*.npy
+*.npz
+*.mat
+*.pkl
+*.pickle
+*.hdf5
+
+# ========================================
+# Generated images / results
+# ========================================
+generated_imgs/
+generated_imgs_tensor/
+generation_metric_outputs/
+tab_generation_metric_outputs/
+
+# ========================================
+# Project-specific directories
+# ========================================
+# Generation module
+Generation/ckpts/
+Generation/fintune_ckpts/
+Generation/CLIP-dissect/
+Generation/centralRepo/
+Generation/diffusers/
+Generation/generated_imgs/
+Generation/generated_imgs_tensor/
+Generation/Generation/
+Generation/generation_metric_outputs/
+Generation/LAVIS/
+Generation/models/
+Generation/old_outputs/
+Generation/outputs/
+Generation/tab_generation_metric_outputs/
+Generation/THINGS/
+Generation/Visualize/
+Generation/wandb/
+
+# Retrieval module
+Retrieval/centralRepo/
+Retrieval/CLIP-dissect/
+Retrieval/conditional_outputs/
+Retrieval/LAVIS/
+Retrieval/old_outputs/
+Retrieval/outputs/
+Retrieval/Outputs/
+Retrieval/sliding_window_outputs/
+Retrieval/Visualize/
+Retrieval/wandb/
+
+# ========================================
+# Other
+# ========================================
+*.tmp
+*.bak
+*.cache
+.cache/
+tmp/
+temp/

@@ -1,0 +1,677 @@
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+# All rights reserved.
+#
+# This source code is licensed under the license found in the
+# LICENSE file in the root directory of this source tree.
+
+import functools
+import importlib.metadata
+import logging
+import os
+import typing as tp
+import warnings
+from pathlib import Path
+
+import exca
+import pandas as pd
+import pydantic
+from exca.steps import backends, patterns
+
+from neuralset import base
+
+from . import etypes, utils
+
+
+from .utils import SpecialLoader as SpecialLoader
+
+logger = logging.getLogger(__name__)
+
+
+def _check_folder_path(path: base.PathLike, name: str) -> Path:
+    """Create `path` if missing; require its parent to already exist.
+
+    Raises RuntimeError if the parent is missing, so a misconfigured study
+    root fails fast instead of creating directories at the wrong location.
+    """
+    path = Path(path)
+    if not path.parent.exists():
+        raise RuntimeError(f"Parent folder {path.parent} of {name} must exist first.")
+    path.mkdir(exist_ok=True)
+    return path
+
+
+def _identify_study_subfolder(path: str | Path, name: str) -> Path:
+    """If provided with path and study name, if
+    path / name or path / name.lower() exist then returns the first.
+    This way path can be generic for all studies provided the actual study
+    folder is a sub-folder with its name.
+    """
+    path = Path(path)
+    path = _check_folder_path(path, name=f"{name}.path")
+    if path.name.lower() != name.lower():
+
+
+        for n in (name, name.lower()):
+            if (path / n).exists():
+                logger.debug("Updating study path to %s", path)
+                return path / n
+    return path
+
+
+def _set_dir_permissions(path: Path) -> None:
+    """Recursively set 777 permissions on a directory (Unix only).
+
+    Skips files/directories not owned by the current user, since only the
+    owner (or root) may chmod.  This is expected on shared filesystems where
+    another user originally downloaded the study.
+    """
+    if os.name == "nt":
+        logger.info("Skipping permission setting on Windows.")
+        return
+    current_uid = os.getuid()
+    skipped = 0
+    for root, dirs, files in os.walk(path):
+        for item in [root] + [os.path.join(root, n) for n in dirs + files]:
+            try:
+                if os.stat(item).st_uid != current_uid:
+                    skipped += 1
+                    continue
+                os.chmod(item, 0o777)
+            except PermissionError:
+                logger.debug("Cannot chmod %s (not owner), skipping.", item)
+                skipped += 1
+    if skipped:
+        logger.info("Skipped %d items in %s not owned by current user.", skipped, path)
+    logger.info(f"Permissions set for {path} (skipped {skipped} non-owned items).")
+
+
+def _scan_package_for_studies(base_dir: Path, base_module: str, name: str) -> None:
+    """Scan a package directory tree for study modules and import those
+    that may define a class matching *name*.
+
+    When *name* is empty (called from :meth:`Study.catalog`), every non-test
+    module is imported so that all ``__init_subclass__`` registrations fire.
+
+    Matches class definitions (``class Name``), module-level aliases
+    (``Name =``), and string literals (``"Name"``).
+    """
+    for fp in base_dir.rglob("*.py"):
+        if fp.name.startswith(("test_", "_")) or "-" in fp.stem:
+            continue
+        rel = fp.relative_to(base_dir).with_suffix("")
+        module = base_module + "." + ".".join(rel.parts)
+        try:
+            text = fp.read_text("utf8")
+        except FileNotFoundError:
+            continue
+        if not name or name in text:
+            importlib.import_module(module)
+            if name and name in STUDIES:
+                logger.debug("study %r found in %s", name, module)
+                return
+
+
+@functools.lru_cache(maxsize=1)
+def _get_study_packages() -> tuple[str, ...]:
+    """Return deduplicated module paths registered under the
+    ``neuralset.studies`` entry-point group.  Each value is a dotted
+    module path used as the scan root for study discovery.
+    """
+    packages = dict.fromkeys(
+        ep.value for ep in importlib.metadata.entry_points(group="neuralset.studies")
+    )
+    result = tuple(packages)
+    logger.debug("study packages discovered via entry points: %s", result)
+    return result
+
+
+def _resolve_study(name: str = "") -> tp.Type["Study"] | None:
+    """Look up *name* in STUDIES, scanning external packages if needed.
+
+    Returns the class if found, None otherwise.
+    Pass empty string to trigger a full scan of all study packages.
+    """
+    if name and name in STUDIES:
+        return STUDIES[name]
+    for pkg_name in _get_study_packages():
+        if name and name in STUDIES:
+            break
+        try:
+            pkg = importlib.import_module(pkg_name)
+        except ImportError:
+            continue
+        if pkg.__file__ is None:
+            continue
+        _scan_package_for_studies(Path(pkg.__file__).parent, pkg_name, name)
+    cls = STUDIES.get(name)
+    if name and cls is None:
+        scanned = ", ".join(_get_study_packages())
+        hint = "import the module that defines it before use"
+        if importlib.util.find_spec("neuralfetch") is None:
+            hint = f"run `pip install neuralfetch` for public-data studies, or {hint}"
+        raise ImportError(
+            f"Study or EventsTransform {name!r} not found (scanned: {scanned}), {hint}."
+        )
+    return cls
+
+
+class StudyInfo(base.BaseModel):
+    """Records expected dataset characteristics for testing and validation.
+
+    Provides a baseline for automatic unit tests to verify that a study's
+    data loading logic and file parsing behave correctly and completely.
+
+    Attributes
+    ----------
+    num_timelines : int
+        The total number of timelines (e.g. subject sessions) expected.
+    num_subjects : int
+        The expected number of unique subjects.
+    query : str
+        A query applied during tests to subsample the data (default: ``"timeline_index < 1"``).
+    num_events_in_query : int
+        The expected number of events after applying the query.
+    event_types_in_query : set of str
+        The expected set of event types present in the queried data.
+    data_shape : tuple of int
+        The expected shape of the primary data arrays.
+    frequency : float
+        The expected sampling frequency of the data, in Hz.
+    fmri_spaces : tuple of str
+        (fMRI only) The expected spatial reference spaces for the data.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+    num_timelines: int = 0
+    num_subjects: int = 0
+
+    query: str = "timeline_index < 1"
+    num_events_in_query: int = 0
+    event_types_in_query: set[str] = set()
+    data_shape: tuple[int, ...] = ()
+    frequency: float = 0.0
+
+    fmri_spaces: tuple[str, ...] | set[str] = ()
+
+
+
+class EventsTransform(base.Step):
+    """Base class for steps that modify an :term:`events <event>` dataframe.
+
+    Transforms take an input events DataFrame, modify it (e.g. by adding new
+    columns, filtering rows, or deriving new events), and return the modified
+    DataFrame.
+
+    Subclasses should override ``_run(self, events: pd.DataFrame) -> pd.DataFrame``.
+
+    Examples
+    --------
+    .. code-block:: python
+
+        class MyFilter(ns.EventsTransform):
+            def _run(self, events: pd.DataFrame) -> pd.DataFrame:
+                return events[events["type"] == "Audio"]
+    """
+
+    CACHE_TYPE: tp.ClassVar[str | None] = "ValidatedParquet"
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: tp.Any) -> None:
+        super().__pydantic_init_subclass__(**kwargs)
+        if "_run" in cls.__dict__:
+            original = cls.__dict__["_run"]
+
+            @functools.wraps(original)
+            def _validated_run(self: tp.Any, *args: tp.Any, **kw: tp.Any) -> pd.DataFrame:
+                result = original(self, *args, **kw)
+                try:
+                    return utils.standardize_events(result, auto_fill=False)
+                except ValueError as exc:
+                    exc.add_note(f"in {type(self).__name__}._run output")
+                    raise
+
+            cls._run = _validated_run
+
+    def __call__(self, events: pd.DataFrame) -> pd.DataFrame:
+        """Standalone usage: delegates directly to _run."""
+        return self._run(events)
+
+    def _run(self, events: pd.DataFrame) -> pd.DataFrame:
+        raise NotImplementedError
+
+
+
+STUDY_PATHS: dict[str, Path] = {}
+STUDIES: dict[str, tp.Type["Study"]] = {}
+
+
+def _dict_to_kv(d: dict[str, tp.Any]) -> str:
+    """Format dict as ``key=val,key2=val2`` with sorted keys."""
+    return ",".join(f"{k}={v}" for k, v in sorted(d.items()))
+
+
+class TimelineLoader(base.Step):
+    """Per-timeline caching body for :class:`Study` (one cache entry per timeline)."""
+
+    CACHE_TYPE: tp.ClassVar[str | None] = "ValidatedParquet"
+
+
+    infra: backends.Backend | None = backends.ProcessPool(keep_in_ram=True)
+
+    def _run(self, events: pd.DataFrame) -> pd.DataFrame:
+        return events
+
+
+class Study(patterns.Scatter, base.Step):
+    """Interface to an external dataset: loads :term:`events <event>` from raw recordings.
+
+    Subclass ``Study`` to create an interface to a new dataset. Override
+    :meth:`iter_timelines` to enumerate :term:`timelines <timeline>` and
+    :meth:`_load_timeline_events` to load events for each one.
+
+    Parameters
+    ----------
+    path : Path
+        Root directory for the study data. All studies can use the same
+        ``path``: each study automatically resolves its own subfolder, so
+        you only need to configure one path for your entire data store.
+    timelines : TimelineLoader
+        Per-timeline loader; ``timelines.infra`` sets how loads are dispatched and
+        cached (default: a process pool). Disable the pool via ``infra=None``
+        (inline, uncached) or ``infra.derive("Cached")`` (cached, in-process).
+    version : str
+        Cache-busting key kept in the uid; bump when loading logic changes.
+    query : Query or None
+        Optional filter applied after loading (e.g. ``"timeline_index < 5"``).
+
+    Examples
+    --------
+    .. code-block:: python
+
+        # Direct instantiation:
+        study = MyStudy(path="studies")
+        # path auto-resolves to studies/MyStudy if that subfolder exists
+        events = study.run()
+
+        # By name (auto-imports the study class):
+        study = Study(name="MyStudy", path="studies")
+        events = study.run()
+
+    .. note::
+
+        Studies reference third-party datasets that are subject to their own
+        licenses. You may have other legal obligations or restrictions that
+        govern your use of that content. Check each study's :attr:`licence`
+        and :attr:`url` attributes for details.
+
+    """
+
+    CACHE_TYPE: tp.ClassVar[str | None] = "ValidatedParquet"
+
+    path: Path
+    timelines: TimelineLoader = TimelineLoader()
+    version: str = ""
+    query: base.Query | None = None
+
+
+    _cls_string: str = ""
+    _timelines: list[dict[str, tp.Any]] | None = (
+        None
+    )
+
+
+    _info: tp.ClassVar[None | StudyInfo] = None
+    aliases: tp.ClassVar[tuple[str, ...]] = ()
+    url: tp.ClassVar[str] = ""
+    bibtex: tp.ClassVar[str] = ""
+    licence: tp.ClassVar[str] = ""
+    description: tp.ClassVar[str] = ""
+
+    @classmethod
+    def catalog(cls) -> dict[str, tp.Type["Study"]]:
+        """All registered Study subclasses, keyed by name.
+
+        Triggers lazy imports so that studies from all installed
+        packages (e.g. neuralfetch) are discovered.
+
+        Returns
+        -------
+        dict[str, type[Study]]
+            ``{name: StudySubclass}`` for every registered study.
+        """
+        _resolve_study()
+        out = dict(STUDIES)
+        if not out:
+            raise ImportError(
+                "No studies found. Install a study package (e.g. pip install neuralfetch) "
+                "or import your own Study subclass before calling catalog()."
+            )
+        return out
+
+    @classmethod
+    def neuro_types(cls) -> frozenset[str]:
+        """Neural recording event types from ``_info``, empty if ``_info`` is not set."""
+        if cls._info is None:
+            return frozenset()
+        names = set(etypes.EventTypesHelper(("MneRaw", "Fmri")).names)
+        return frozenset(cls._info.event_types_in_query & names)
+
+    if tp.TYPE_CHECKING:
+
+        def __init__(
+            self, **kwargs: tp.Any
+        ) -> None: ...
+
+    def __new__(cls, /, **kwargs: tp.Any) -> "Study":
+
+
+        name = kwargs.get(cls._exca_discriminator_key, "")
+        if name:
+            _resolve_study(name)
+        return super().__new__(cls, **kwargs)
+
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _migrate_infra_timelines(cls, data: tp.Any) -> tp.Any:
+
+        if not isinstance(data, dict) or "infra_timelines" not in data:
+            return data
+        data = dict(data)
+        legacy = data.pop("infra_timelines")
+        if isinstance(legacy, exca.MapInfra):
+
+            legacy = {k: getattr(legacy, k) for k in legacy.model_fields_set}
+        if isinstance(legacy, dict) and legacy == {"cluster": None}:
+            warnings.warn(
+                "infra_timelines={'cluster': None} is deprecated; pass "
+                "timelines={'infra': {'backend': 'Cached'}} (cached) or "
+                "timelines={'infra': None} (uncached) instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+
+            infra = data.get("infra")
+            if isinstance(infra, backends.Backend):
+                folder = infra.folder
+            elif isinstance(infra, dict):
+                folder = infra.get("folder")
+            else:
+                folder = None
+            downgrade = {"backend": "Cached"} if folder is not None else None
+            data.setdefault("timelines", {"infra": downgrade})
+            return data
+        raise ValueError(
+            f"infra_timelines={legacy!r} was removed; configure the per-timeline "
+            "loader via timelines={'infra': {...}}, e.g.\n"
+            "  infra_timelines={'cluster': 'slurm', 'folder': F, 'slurm_partition': P}"
+            "  # old\n"
+            "  timelines={'infra': {'backend': 'Slurm', 'folder': F, 'partition': P}}"
+            "  # new\n"
+            "cluster->backend: None->Cached (or infra=None to skip caching), "
+            "processpool->ProcessPool, slurm->Slurm, auto->Auto; "
+            "slurm_partition->partition."
+        )
+
+    def iter_timelines(self) -> tp.Iterator[dict[str, tp.Any]]:
+        raise NotImplementedError
+
+
+
+
+
+    def _load_timeline_events(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        raise NotImplementedError
+
+
+
+
+
+
+
+
+
+
+    def _download(self, overwrite: bool = False) -> None:
+        """Download dataset.
+
+        Needs to be overridden by user. Overrides MUST accept ``overwrite``
+        (see :meth:`download`): when True the study should redo the work --
+        ignore success markers/exists-gates and force per-file re-transfer or
+        re-verification rather than trusting mere existence on disk.
+        """
+        raise NotImplementedError("Dataset not available to download yet.")
+
+    @tp.final
+    def download(self, **kwargs: tp.Any) -> None:
+
+
+
+
+        self._check_requirements()
+
+
+
+        self.path.mkdir(parents=True, exist_ok=True)
+        self._download(**kwargs)
+        if not self.path.exists():
+            raise RuntimeError(f"Path does not exist: {self.path}")
+        if not self.path.is_dir():
+            raise RuntimeError(f"Path is not a directory: {self.path}")
+        if not any(self.path.iterdir()):
+            raise RuntimeError(f"Directory is empty: {self.path}")
+        logger.info(f"Success: Study downloaded to {self.path}.")
+        _set_dir_permissions(self.path)
+        if hasattr(base.Step, "lookup"):
+            self.lookup().clear_cache()
+        else:
+            self.clear_cache()
+
+    def _cls_kwargs(self) -> dict[str, tp.Any]:
+        """Descriptor for the study instance parametrization"""
+        cls_kwargs: tp.Any = self.model_dump(serialize_as_any=True, exclude_defaults=True)
+
+        for p in ["infra", "timelines", "version", "path", "name", "query"]:
+            cls_kwargs.pop(p, None)
+        if cls_kwargs:
+
+
+
+            msg = "Class parameters are not yet supported, bring up your use-case!"
+            raise RuntimeError(msg)
+
+        return cls_kwargs
+
+    def _to_timeline_string(self, timeline: dict[str, tp.Any]):
+        if not self._cls_string:
+            self._cls_string = self.__class__.__name__
+            cls_kwargs = self._cls_kwargs()
+            if cls_kwargs:
+                self._cls_string += ":" + _dict_to_kv(cls_kwargs)
+        return self._cls_string + ":" + _dict_to_kv(timeline)
+
+    @classmethod
+    def _exclude_from_cls_uid(cls) -> list[str]:
+
+        return super()._exclude_from_cls_uid() + ["path", "timelines"]
+
+    def model_post_init(self, log__: tp.Any) -> None:
+        super().model_post_init(log__)
+        if type(self) is Study:
+            raise TypeError(
+                "Study cannot be instantiated directly — use a subclass, "
+                "or pass name= to dispatch: Study(name='MyStudy2024', path=...)"
+            )
+        name = self.__class__.__name__
+
+        self.path = _identify_study_subfolder(self.path, name)
+        if self.path.name.lower() != name.lower():
+            self.path = self.path / name
+        STUDY_PATHS[self.__class__.__name__] = self.path
+
+        if "infra" not in self.timelines.model_fields_set:
+            if self.infra is None or self.infra.folder is None:
+                self.timelines.infra = None
+
+    def __init_subclass__(cls, **kwargs: tp.Any) -> None:
+        name = cls.__name__
+        super().__init_subclass__(**kwargs)
+        if not name.startswith("_"):
+            existing = STUDIES.get(name)
+            if existing is not None and existing is not cls:
+                raise RuntimeError(
+                    f"Study name collision: {name!r} is already registered to "
+                    f"{existing.__module__}.{existing.__qualname__}, "
+                    f"cannot re-register to {cls.__module__}.{cls.__qualname__}"
+                )
+            STUDIES[name] = cls
+
+    def __getstate__(self) -> dict[str, tp.Any]:
+        out = super().__getstate__()
+        private = out.get("__pydantic_private__")
+        if private is not None:
+            private["_timelines"] = None
+        return out
+
+    def __setstate__(self, state: dict[str, tp.Any]) -> None:
+        super().__setstate__(state)
+
+
+
+        if "path" in self.__dict__:
+            STUDY_PATHS[self.__class__.__name__] = self.path
+
+    def _load_one(self, timeline: dict[str, tp.Any]) -> pd.DataFrame:
+        """Load and standardize one timeline's events."""
+        cls_name = self.__class__.__name__
+        if "subject" not in timeline:
+            raise RuntimeError("timeline dict must contain 'subject' key")
+        out = self._load_timeline_events(timeline)
+
+        out.loc[:, "subject"] = f"{cls_name}/{timeline['subject']}"
+        out.loc[:, "timeline"] = self._to_timeline_string(timeline)
+        out.loc[:, "study"] = cls_name
+
+        extra: dict[str, str] = {}
+        for key, value in timeline.items():
+            if key not in ("subject", "path", "timeline"):
+                extra[key] = str(value)
+        for entity in utils.BIDS_ENTITIES:
+            if entity != "subject":
+                extra.setdefault(entity, utils.BIDS_ENTITY_DEFAULT)
+        for col, value in extra.items():
+            if col not in out.columns:
+                out.loc[:, col] = value
+            elif (out[col].astype(str) == value).all():
+                warnings.warn(
+                    f"Column '{col}' from timeline dict already exists "
+                    f"in the events dataframe with matching values. "
+                    f"Remove it from _load_timeline_events to avoid "
+                    f"future errors.",
+                    FutureWarning,
+                )
+            elif (
+                col in utils.BIDS_ENTITIES
+                and (out[col].astype(str) == utils.BIDS_ENTITY_DEFAULT).all()
+            ):
+                out.loc[:, col] = value
+            else:
+                raise ValueError(
+                    f"Column '{col}' from timeline dict already exists "
+                    f"in the events dataframe with different values."
+                )
+        return utils.standardize_events(out)
+
+    def _branch_excludes(self) -> list[str]:
+
+
+        return ["query", self._INPUT]
+
+    def _all_timelines(self) -> list[dict[str, tp.Any]]:
+        if self._timelines is not None:
+            return self._timelines
+        name = self.__class__.__name__
+        tls: list[dict[str, tp.Any]] = []
+
+        try:
+            for tl in self.iter_timelines():
+                tls.append(tl)
+        except Exception as e:
+            if not tls and not self.path.exists():
+                msg = f"For {name}, you may need to run study.download() first "
+                msg += f"as {self.path} does not exist."
+                raise RuntimeError(msg) from e
+            raise
+        if not tls:
+            raise RuntimeError(f"No timeline found for {name} in {self.path}")
+        if (
+            self._info is not None
+            and self.query is None
+            and self._info.num_timelines != len(tls)
+        ):
+            msg = f"Dataset {name} is corrupted, expected {self._info.num_timelines} "
+            msg += f"timelines but found {len(tls)} (check/redownload dataset "
+            msg += f"folder {self.path} or update study class)"
+            raise RuntimeError(msg)
+        self._timelines = tls
+        return tls
+
+    def branches(self, item: tp.Any) -> list[dict[str, tp.Any]]:
+        """Query-selected timeline dicts to load, one per branch (``item`` is unused)."""
+        name = self.__class__.__name__
+        tls = self._all_timelines()
+        if self.query is None:
+            return tls
+
+        summ = self.study_summary(apply_query=True)
+        selected = [tls[k] for k in summ.index]
+        if not selected:
+            msg = f"Did not find any timeline for {name}.query={self.query} "
+            msg += f"with summary:\n{self.study_summary(apply_query=False)}"
+            raise RuntimeError(msg)
+        return selected
+
+    def take(self, item: tp.Any, branch: dict[str, tp.Any]) -> pd.DataFrame:
+        return self._load_one(branch)
+
+    def gather(self, results: list[patterns.BranchResult]) -> pd.DataFrame:
+        """Concatenated per-timeline events."""
+        out = pd.concat([r.result for r in results]).reset_index(drop=True)
+        return utils.standardize_events(out, auto_fill=False)
+
+    def build(self) -> pd.DataFrame:
+        """alias for run"""
+        return self.run()
+
+    def study_summary(self, apply_query: bool = True) -> pd.DataFrame:
+        """Returns a dataframe with 1 row per timeline and study attributes as columns.
+        :code:`query` parameter is used on this dataframe for subselection
+
+        Parameter
+        ---------
+        apply_query: bool
+            if False returns the full summary, otherwise filter it
+            according to the query
+
+        Virtual query columns
+        ---------------------
+        The following columns are **not** present in the returned DataFrame
+        but are auto-generated by :func:`~neuralset.events.transforms.query_with_index`
+        when ``apply_query=True`` and the ``query`` string references them:
+
+        :code:`subject_index`: int
+            the index of the subject in the study
+        :code:`timeline_index`: int
+            the index of the timeline in the study (equivalent to "index")
+        :code:`subject_timeline_index`: int
+            the index of the timeline among a subject's timelines in the study
+            (used for querying at most :code:`n` timelines per subjects)
+        """
+        name = self.__class__.__name__
+        tls = self._all_timelines()
+        out = pd.DataFrame(tls)
+        out["subject"] = out["subject"].apply(lambda x: f"{name}/{x}")
+        out.loc[:, "timeline"] = [self._to_timeline_string(tl) for tl in tls]
+        out = out.sort_values("subject", kind="stable")
+        if apply_query and self.query is not None:
+            out = utils.query_with_index(out, self.query)
+        return out

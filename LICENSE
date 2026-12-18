@@ -1,0 +1,12 @@
+EMBER code is distributed with component-specific terms.
+
+reconstruction/
+  Apache-2.0. See reconstruction/pyproject.toml.
+
+retrieval/
+  This component incorporates code and resources from EEGBench, NeuralBench,
+  ATM, GLIM, and other upstream projects. No single
+  license is asserted for the component as a whole.
+
+Datasets, pretrained weights, model checkpoints, and generated artifacts are not
+included and remain under their original terms.

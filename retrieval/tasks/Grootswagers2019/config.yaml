@@ -1,0 +1,57 @@
+schema_version: 1
+dataset_root: ${EMBER_DATA_ROOT}/openneurodownload/ds004018-download
+cache_root: ../../cache/Grootswagers2019
+output_root: ../../outputs/Grootswagers2019
+upstream_root: ../../vendor
+models:
+- shallow_fbcsp_net
+- deep4net
+- eegnet
+- bdtcn
+- atcnet
+- eegconformer
+- simpleconv_time_agg
+- ctnet
+- labram
+- reve
+- luna
+seeds:
+- 33
+- 34
+- 35
+training:
+  epochs: 50
+  patience: 10
+  batch_size: 64
+  learning_rate: 0.0001
+  weight_decay: 0.05
+  warmup_fraction: 0.1
+  gradient_clip: 1.0
+  precision: 32-true
+  workers: 4
+  data_seed: 33
+  monitor: val/batch_top5_acc
+  foundation_input: source_then_resample
+  model_input_policy: official
+data:
+  bandpass:
+  - 0.1
+  - 100.0
+  output_frequency: 250.0
+  epoch:
+  - -0.1
+  - 1.0
+  baseline: null
+  montage: standard_1005
+  preprocessing_jobs: 2
+  include_targets: false
+  test_fraction: 0.2
+  validation_fraction: 0.1
+  split_seed: 33
+  conditions:
+    5hz:
+      period_ms: 200.0
+      dataset_id: grootswagers2019_5hz
+    20hz:
+      period_ms: 50.0
+      dataset_id: grootswagers2019_20hz
